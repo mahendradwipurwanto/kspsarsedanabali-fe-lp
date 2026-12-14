@@ -15,6 +15,7 @@ import { TestimonialSlider } from '../interactive/TestimonialSlider'
 import { DocumentShelf } from '../interactive/DocumentShelf'
 import { Accordion } from '../interactive/Accordion'
 import { SimulationTabs } from '../interactive/SimulationTabs'
+import { LinkedSimulationTabs } from '../interactive/LinkedSimulationTabs'
 import { ProfilingWizard } from '../interactive/ProfilingWizard'
 import { ProductCard, ProductRow } from '../ProductCard'
 import { PostCard } from '../PostCard'
@@ -54,8 +55,6 @@ export interface BlockContext {
   /** Paging state for the news index, owned by the route that reads the URL. */
   postsMeta?: { page: number; totalPages: number }
   basePath?: string
-  /** Query string the route was opened with, for blocks that preselect from it. */
-  query?: { produk?: string; nominal?: string; tenor?: string; jenis?: string }
 }
 
 /** Sample answers for a "Hasil Formulir" block in a draft with no question chosen yet. */
@@ -941,7 +940,7 @@ function BlockSwitch({ block, ctx, tone }: { block: Block; ctx: BlockContext; to
                   {list.map((post, i) => <PostCard key={post.id} post={post} priority={i < 3} />)}
                 </ul>
                 {ctx.postsMeta && ctx.postsMeta.totalPages > 1 ? (
-                  <Pagination page={ctx.postsMeta.page} totalPages={ctx.postsMeta.totalPages} basePath={ctx.basePath ?? '/berita'} />
+                  <Pagination page={ctx.postsMeta.page} totalPages={ctx.postsMeta.totalPages} basePath="/berita" />
                 ) : null}
               </>
             ) : (
@@ -1052,26 +1051,24 @@ function BlockSwitch({ block, ctx, tone }: { block: Block; ctx: BlockContext; to
       const all = ctx.simulations ?? []
       const loans = all.filter((x) => x.kind === 'installment' && hasLoanRate(x))
       const savings = all.filter((x) => x.kind !== 'installment')
-      // A link names a product (?produk=sigemas); open whichever calculator simulates it.
-      const linked = [...loans, ...savings].find((x) => x.product.slug === ctx.query?.produk)
-      const tab = linked
-        ? (linked.kind === 'installment' ? 'pinjaman' : 'simpanan')
-        : ctx.query?.jenis === 'simpanan' ? 'simpanan' : (s(p.defaultTab, 'pinjaman') as 'pinjaman' | 'simpanan')
+      const defaultTab = s(p.defaultTab, 'pinjaman') as 'pinjaman' | 'simpanan'
+      const shared = {
+        loans,
+        savings,
+        disclaimer: s(p.disclaimer, 'Simulasi awal, bukan penawaran final.'),
+        loanCopy: { label: s(p.loanLabel), heading: s(p.loanHeading), lead: s(p.loanLead), note: s(p.loanNote) },
+        loanNotes: arr<{ title: string; body: string }>(p.loanNotes),
+        savingsCopy: { label: s(p.savingsLabel), heading: s(p.savingsHeading), lead: s(p.savingsLead), note: s(p.savingsNote) },
+      }
+      // A link names a product (?produk=sigemas) or a side (?jenis=simpanan); the
+      // tabs read it in the browser so the page around them stays cached. The
+      // fallback is what the prerendered HTML shows before that.
       return (
         <Band tone={tone} id="simulasi">
           <Shell>
-            <SimulationTabs
-              loans={loans}
-              savings={savings}
-              initialTab={tab}
-              initialSimulationId={linked?.id}
-              initialAmount={ctx.query?.nominal ? Number(ctx.query.nominal) : undefined}
-              initialTenor={ctx.query?.tenor ? Number(ctx.query.tenor) : undefined}
-              disclaimer={s(p.disclaimer, 'Simulasi awal, bukan penawaran final.')}
-              loanCopy={{ label: s(p.loanLabel), heading: s(p.loanHeading), lead: s(p.loanLead), note: s(p.loanNote) }}
-              loanNotes={arr<{ title: string; body: string }>(p.loanNotes)}
-              savingsCopy={{ label: s(p.savingsLabel), heading: s(p.savingsHeading), lead: s(p.savingsLead), note: s(p.savingsNote) }}
-            />
+            <Suspense fallback={<SimulationTabs {...shared} initialTab={defaultTab} />}>
+              <LinkedSimulationTabs {...shared} defaultTab={defaultTab} />
+            </Suspense>
           </Shell>
         </Band>
       )

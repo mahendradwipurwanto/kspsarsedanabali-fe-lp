@@ -66,7 +66,6 @@ export async function getBlockContext(
   opts: {
     page?: number
     basePath?: string
-    query?: BlockContext['query']
     /** An editor's draft: blocks with nothing chosen yet draw a sample instead of nothing. */
     preview?: boolean
   } = {},
@@ -143,6 +142,5 @@ export async function getBlockContext(
     preview: opts.preview,
     postsMeta: postsRes?.meta ? { page: postsRes.meta.page, totalPages: postsRes.meta.totalPages } : undefined,
     basePath: opts.basePath,
-    query: opts.query,
   }
 }

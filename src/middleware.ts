@@ -59,6 +59,17 @@ export async function middleware(req: NextRequest) {
 }
 
 export const config = {
-  // Skip static assets and Next internals — they can never be redirect targets.
-  matcher: ['/((?!_next/static|_next/image|api|favicon.ico|robots.txt|sitemap.xml|.*\\.(?:png|jpg|jpeg|gif|webp|avif|svg|ico|css|js|woff2?)$).*)'],
+  matcher: [
+    {
+      // Skip static assets and Next internals — they can never be redirect targets.
+      source: '/((?!_next/static|_next/image|api|favicon.ico|robots.txt|sitemap.xml|.*\\.(?:png|jpg|jpeg|gif|webp|avif|svg|ico|css|js|woff2?)$).*)',
+      // And skip <Link> prefetches: every link scrolled into view sent one, each
+      // a billed invocation, and a prefetch never shows the visitor anything.
+      // The click that follows is a real request and is still redirected.
+      missing: [
+        { type: 'header', key: 'next-router-prefetch' },
+        { type: 'header', key: 'purpose', value: 'prefetch' },
+      ],
+    },
+  ],
 }

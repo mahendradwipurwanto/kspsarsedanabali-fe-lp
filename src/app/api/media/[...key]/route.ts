@@ -64,7 +64,12 @@ export async function GET(req: NextRequest, { params }: { params: Promise<{ key:
     const headers: Record<string, string> = {
       'content-type': upstream.headers.get('content-type') ?? 'application/octet-stream',
       // The object key contains a ULID, so content at a given key never changes.
-      'cache-control': 'public, max-age=31536000, immutable',
+      // `max-age` alone only instructs the browser: Vercel's CDN keeps a
+      // function's answer only when told to by `s-maxage` / CDN-Cache-Control.
+      // Without them every visitor's every image ran this function again — a
+      // signing call to the API plus the whole file streamed through it.
+      'cache-control': 'public, max-age=31536000, s-maxage=31536000, immutable',
+      'cdn-cache-control': 'public, max-age=31536000, immutable',
       // These are the site's public files; the console reads the same PDFs
       // with pdf.js from its own origin, which a fetch needs permission for.
       'access-control-allow-origin': '*',
