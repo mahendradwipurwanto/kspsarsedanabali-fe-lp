@@ -49,18 +49,48 @@ export function sessionId(): Promise<string> {
   return sidReady
 }
 
+/**
+ * Events wait here and go to the API together, not one request each: every
+ * request is a function run on Vercel (plus a CORS preflight), and a visit
+ * with a few clicks used to be several of each. The queue is sent when the tab
+ * is hidden or closed, once it is full, and after a short quiet spell so a tab
+ * left open still reports.
+ */
+type QueuedEvent = { name: string; path: string; sessionId: string; referrer: string; meta?: Record<string, unknown> }
+const queue: QueuedEvent[] = []
+const FLUSH_AT = 20 // well under the API's 50-per-batch limit
+const FLUSH_AFTER_MS = 10_000
+let flushTimer: ReturnType<typeof setTimeout> | null = null
+let listening = false
+
+function flush() {
+  if (flushTimer) { clearTimeout(flushTimer); flushTimer = null }
+  if (!queue.length) return
+  const payload = JSON.stringify({ events: queue.splice(0, queue.length) })
+  const url = `${API_BASE}/v1/track/batch`
+  // sendBeacon survives the page unloading; fetch is the fallback.
+  if (navigator.sendBeacon?.(url, new Blob([payload], { type: 'application/json' }))) return
+  void fetch(url, { method: 'POST', headers: { 'content-type': 'application/json' }, body: payload, keepalive: true }).catch(() => {})
+}
+
+function enqueue(event: QueuedEvent) {
+  queue.push(event)
+  if (!listening) {
+    listening = true
+    // `pagehide` covers a closing tab where `visibilitychange` may not fire (older Safari).
+    document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'hidden') flush() })
+    window.addEventListener('pagehide', flush)
+  }
+  if (queue.length >= FLUSH_AT) flush()
+  else flushTimer ??= setTimeout(flush, FLUSH_AFTER_MS)
+}
+
 /** First-party event beacon — this is what lets the CMS join traffic to leads. */
 export function track(name: string, meta?: Record<string, unknown>) {
   if (typeof window === 'undefined') return
   const path = window.location.pathname
   const referrer = document.referrer || ''
-  void sessionId().then((id) => {
-    const payload = JSON.stringify({ name, path, sessionId: id, referrer, meta })
-    const url = `${API_BASE}/v1/track/events`
-    // sendBeacon survives the page unloading; fetch is the fallback.
-    if (navigator.sendBeacon) navigator.sendBeacon(url, new Blob([payload], { type: 'application/json' }))
-    else void fetch(url, { method: 'POST', headers: { 'content-type': 'application/json' }, body: payload, keepalive: true })
-  })
+  void sessionId().then((id) => enqueue({ name, path, sessionId: id, referrer, meta }))
 
   // Mirror into GA4 when it is present, so both reports agree.
   const w = window as unknown as { gtag?: (...args: unknown[]) => void }
