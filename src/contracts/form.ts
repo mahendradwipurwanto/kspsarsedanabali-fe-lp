@@ -40,7 +40,7 @@ export const FORM_FIELD_TYPE_LABELS: Record<FormFieldType, string> = {
   image: 'Unggah foto / gambar',
   file: 'Unggah berkas (PDF, Word, Excel)',
   section: 'Judul bagian (bukan pertanyaan)',
-  picture: 'Gambar (bukan pertanyaan)',
+  picture: 'Gambar/File (bukan pertanyaan)',
 }
 
 /** Kinds with a list of options to pick from. */
@@ -68,6 +68,25 @@ export const isFileType = (t: FormFieldType) => FILE_TYPES.includes(t)
 
 export const FORM_MAX_FIELDS = 80
 export const FORM_MAX_OPTIONS = 40
+/** The most answers one option may be set to aim for. */
+export const FORM_OPTION_TARGET_MAX = 1_000_000
+
+/**
+ * Where a form goes once a section is answered, as Google Forms' "Setelah
+ * bagian ini" offers it: on to the next section, straight to the end, or
+ * ahead to a named section. A jump only ever goes forward, so a form can
+ * never send a respondent round in a circle.
+ */
+export const SECTION_NEXT = 'next'
+export const SECTION_SUBMIT = 'submit'
+/**
+ * Kinds whose own answer may route the form, as Google Forms' "Buka bagian
+ * berdasarkan jawaban" does: one answer, picked from a fixed list. Kotak
+ * centang is left out for the same reason Google leaves it out — several
+ * answers would name several destinations at once.
+ */
+export const BRANCH_TYPES: readonly FormFieldType[] = ['choice', 'dropdown']
+export const canBranch = (t: FormFieldType) => BRANCH_TYPES.includes(t)
 export const FORM_MAX_IMAGES = 5
 /** Pictures one "Gambar" item may show, one under the other. */
 export const FORM_MAX_PICTURES = 10
@@ -184,6 +203,13 @@ export interface FormField {
   options?: string[]
   /** choice and checkboxes: add an "Lainnya: …" option with a text box. */
   allowOther?: boolean
+  /**
+   * choice and checkboxes: what that last option is called, when "Lainnya"
+   * is not what it is asking for — "Tidak setuju, alasannya" on a vote, say.
+   * Only the wording changes: the answer is still stored as "Lainnya: …",
+   * so a question renamed after the first answers still counts them together.
+   */
+  otherLabel?: string
   /** scale: the ends of the range. number: the allowed range, when set. */
   min?: number | null
   max?: number | null
@@ -199,8 +225,14 @@ export interface FormField {
    * Kept for forms saved before a picture could hold several; read through pictureImages().
    */
   media?: string
-  /** picture: every image, shown one under the other. Shown to everyone who opens the form. */
+  /** picture: every image or PDF, shown one under the other. Shown to everyone who opens the form. */
   images?: string[]
+  /**
+   * picture: offer an "Unduh" button under each file. On by default, so a
+   * report put in a form can be kept; switch it off for something that is
+   * only meant to be looked at.
+   */
+  allowDownload?: boolean
   /**
    * short_text: a fixed start shown beside the box, so the member types only
    * the rest ("01.21" + "12345"). Stored with the answer, so the console and
@@ -214,11 +246,66 @@ export interface FormField {
   maxLength?: number | null
   /** short_text, long_text: "Validasi jawaban". */
   validation?: FormValidation | null
+  /**
+   * choice, dropdown, checkboxes: how many answers each option is after, one
+   * entry per option in the same order, null where nothing is set. A regu with
+   * a target of 1000 and three answers reads as "3 dari 1.000" in the recap.
+   * Only a role holding forms:targets may set them.
+   */
+  optionTargets?: (number | null)[]
+  /**
+   * choice, dropdown: where the form goes when each option is the answer, one
+   * entry per option in the same order. An entry is a later section's id,
+   * SECTION_SUBMIT to end the form, or empty to leave the section's own route
+   * alone. Picking an option that routes somewhere overrides nextSection for
+   * that respondent; "Lainnya" never routes, because it is not a listed
+   * option. Only a forward jump is allowed, as for a section.
+   */
+  optionNext?: (string | null)[]
+  /**
+   * section: where the form goes once this section is answered — SECTION_NEXT
+   * for the section below it, SECTION_SUBMIT to end there, or the id of a
+   * later section to skip ahead to. Empty reads as SECTION_NEXT.
+   */
+  nextSection?: string
 }
+
+/** How many answers an option is after, by its position; null when none is set. */
+export const optionTarget = (f: Pick<FormField, 'optionTargets'>, i: number): number | null => f.optionTargets?.[i] ?? null
+
+/** Whether any option of a question carries a target at all. */
+export const hasOptionTargets = (f: Pick<FormField, 'optionTargets'>): boolean => !!f.optionTargets?.some((t) => t != null)
+
+/**
+ * Targets as one entry per option, padded with nulls and trimmed to fit.
+ * The two arrays are kept side by side so that moving, adding or removing an
+ * option carries its own target with it rather than shifting every other one.
+ */
+export const alignOptionTargets = (targets: (number | null)[] | undefined, count: number): (number | null)[] =>
+  Array.from({ length: count }, (_, i) => targets?.[i] ?? null)
+
+/** Where picking the option at `i` sends the form, or '' when it changes nothing. */
+export const optionNextSection = (f: Pick<FormField, 'optionNext'>, i: number): string => f.optionNext?.[i] || ''
+
+/** Whether any option of a question routes the form somewhere of its own. */
+export const hasOptionNext = (f: Pick<FormField, 'optionNext'>): boolean => !!f.optionNext?.some((t) => !!t)
+
+/** Destinations as one entry per option, padded and trimmed the way targets are. */
+export const alignOptionNext = (next: (string | null)[] | undefined, count: number): string[] =>
+  Array.from({ length: count }, (_, i) => next?.[i] ?? '')
 
 /** The images of a "Gambar" item, old single-image items included. */
 export const pictureImages = (f: Pick<FormField, 'media' | 'images'>): string[] =>
   f.images?.length ? f.images.filter(Boolean) : f.media ? [f.media] : []
+
+/** Whether a stored media key is a PDF, which a form shows in a reader rather than as a picture. */
+export const isPdfKey = (key: string): boolean => /\.pdf(?:$|[?#])/i.test(key)
+
+/** Whether a stored media key is a picture, so a form can draw it rather than offer it as a file. */
+export const isImageKey = (key: string): boolean => /\.(?:jpe?g|png|webp|gif|avif|svg)(?:$|[?#])/i.test(key)
+
+/** Whether the files of a "Gambar" item may be saved by whoever opens the form; on unless turned off. */
+export const pictureCanDownload = (f: Pick<FormField, 'allowDownload'>): boolean => f.allowDownload !== false
 
 /** One answer as stored: text, a number, several picks, or file keys. Absent when left empty. */
 export type FormAnswer = string | number | string[]
@@ -227,6 +314,16 @@ export type FormAnswers = Record<string, FormAnswer>
 /** The prefix an "Lainnya" answer is stored with, so it counts apart from the listed options. */
 export const OTHER_PREFIX = 'Lainnya: '
 export const OTHER_LABEL = 'Lainnya'
+
+/** What the "Lainnya" option is called on this question: its own wording, or "Lainnya". */
+export const otherLabelOf = (f: Pick<FormField, 'otherLabel'>): string => f.otherLabel?.trim() || OTHER_LABEL
+
+/** Whether an answer was written in the "Lainnya" box at all, the empty box included ("Lainnya:" after trimming). */
+export const isOtherAnswer = (s: string): boolean => s.startsWith(OTHER_PREFIX) || s === OTHER_PREFIX.trimEnd()
+
+/** An answer stored as "Lainnya: …" read back under the question's own wording. */
+export const otherAnswerText = (f: Pick<FormField, 'otherLabel'>, s: string): string =>
+  s.startsWith(OTHER_PREFIX) ? `${otherLabelOf(f)}: ${s.slice(OTHER_PREFIX.length)}` : s
 
 /** A fresh question id: eight characters, enough that two never collide on one form. */
 export function newFieldId(): string {
@@ -245,6 +342,7 @@ export function blankField(type: FormFieldType): FormField {
   if (type === 'image' || type === 'file') return { ...base, maxFiles: 1 }
   if (type === 'picture') return { ...base, images: [] }
   if (type === 'signature') return { ...base, label: 'Tanda tangan', required: true }
+  if (type === 'section') return { ...base, nextSection: SECTION_NEXT }
   return base
 }
 
@@ -266,6 +364,8 @@ export const formFieldSchema = z
     placeholder: z.string().trim().max(120).optional().default(''),
     options: z.array(z.string().trim().min(1, 'Pilihan tidak boleh kosong').max(200)).max(FORM_MAX_OPTIONS).optional(),
     allowOther: z.boolean().optional().default(false),
+    otherLabel: z.string().trim().max(60).optional().default(''),
+    allowDownload: z.boolean().optional().default(true),
     min: z.number().finite().nullable().optional(),
     max: z.number().finite().nullable().optional(),
     minLabel: z.string().trim().max(60).optional().default(''),
@@ -274,6 +374,9 @@ export const formFieldSchema = z
     unique: z.boolean().optional().default(false),
     media: z.string().trim().max(600).optional().default(''),
     images: z.array(z.string().trim().min(1).max(600)).max(FORM_MAX_PICTURES, `Paling banyak ${FORM_MAX_PICTURES} gambar`).optional(),
+    optionTargets: z.array(z.number().int().min(1).max(FORM_OPTION_TARGET_MAX).nullable()).max(FORM_MAX_OPTIONS).optional(),
+    optionNext: z.array(z.string().trim().max(16).nullable()).max(FORM_MAX_OPTIONS).optional(),
+    nextSection: z.string().trim().max(16).optional().default(''),
     prefix: z.string().max(40).optional().default(''),
     digitsOnly: z.boolean().optional().default(false),
     minLength: z.number().int().min(1).max(FORM_TEXT_MAX).nullable().optional(),
@@ -289,7 +392,7 @@ export const formFieldSchema = z
   })
   .superRefine((f, ctx) => {
     if (isQuestion(f.type) && !f.label) ctx.addIssue({ code: 'custom', path: ['label'], message: 'Tulis pertanyaannya' })
-    if (f.type === 'picture' && !pictureImages(f).length) ctx.addIssue({ code: 'custom', path: ['media'], message: 'Pilih gambarnya' })
+    if (f.type === 'picture' && !pictureImages(f).length) ctx.addIssue({ code: 'custom', path: ['media'], message: 'Pilih gambar atau PDF-nya' })
     if (f.minLength != null && f.maxLength != null && f.minLength > f.maxLength) {
       ctx.addIssue({ code: 'custom', path: ['maxLength'], message: 'Jumlah karakter paling banyak lebih kecil dari paling sedikit' })
     }
@@ -318,6 +421,14 @@ export const formFieldSchema = z
         ctx.addIssue({ code: 'custom', path: ['max'], message: 'Skala mulai dari 0 atau 1 sampai 2–10' })
       }
     }
+    if (f.optionTargets?.length) {
+      if (!hasOptions(f.type)) ctx.addIssue({ code: 'custom', path: ['optionTargets'], message: 'Target pilihan hanya untuk pertanyaan berpilihan' })
+      else if (f.optionTargets.length > (f.options?.length ?? 0)) ctx.addIssue({ code: 'custom', path: ['optionTargets'], message: 'Target pilihan tidak cocok dengan jumlah pilihannya' })
+    }
+    if (f.optionNext?.some((x) => !!x)) {
+      if (!canBranch(f.type)) ctx.addIssue({ code: 'custom', path: ['optionNext'], message: 'Hanya pilihan ganda dan dropdown yang bisa membuka bagian berdasarkan jawaban' })
+      else if (f.optionNext.length > (f.options?.length ?? 0)) ctx.addIssue({ code: 'custom', path: ['optionNext'], message: 'Tujuan pilihan tidak cocok dengan jumlah pilihannya' })
+    }
     if (f.type === 'number' && f.min != null && f.max != null && f.min > f.max) {
       ctx.addIssue({ code: 'custom', path: ['max'], message: 'Batas atas lebih kecil dari batas bawah' })
     }
@@ -339,6 +450,7 @@ export const formSchema = z
     showProgress: z.boolean().default(true),
     successMessage: z.string().trim().max(1000).optional().default(''),
     submitLabel: z.string().trim().max(40).optional().default(''),
+    allowAnother: z.boolean().default(false),
   })
   .superRefine((f, ctx) => {
     if (!f.fields.some((x) => isQuestion(x.type))) ctx.addIssue({ code: 'custom', path: ['fields'], message: 'Tambahkan paling sedikit satu pertanyaan' })
@@ -351,10 +463,157 @@ export const formSchema = z
       ctx.addIssue({ code: 'custom', path: ['closesAt'], message: 'Waktu tutup harus setelah waktu buka' })
     }
     if (f.closeAtTarget && !f.targetResponses) ctx.addIssue({ code: 'custom', path: ['targetResponses'], message: 'Isi target responden dulu' })
+    // A jump only ever goes forward: that alone is what keeps a form from
+    // looping back on itself and trapping whoever is filling it in.
+    const sectionAt = new Map<string, number>()
+    f.fields.forEach((x, i) => { if (x.type === 'section') sectionAt.set(x.id, i) })
+    const checkJump = (to: string, i: number, path: (string | number)[]) => {
+      if (!to || to === SECTION_NEXT || to === SECTION_SUBMIT) return
+      const at = sectionAt.get(to)
+      if (at === undefined) ctx.addIssue({ code: 'custom', path, message: 'Bagian tujuan sudah tidak ada. Pilih lagi.' })
+      else if (at <= i) ctx.addIssue({ code: 'custom', path, message: 'Hanya bisa melompat ke bagian di bawahnya' })
+    }
+    f.fields.forEach((x, i) => {
+      if (x.type === 'section') checkJump(x.nextSection ?? '', i, ['fields', i, 'nextSection'])
+      // A per-option jump is measured from the question's own place, not its
+      // section's: a question may sit anywhere inside the page it belongs to.
+      if (canBranch(x.type)) x.optionNext?.forEach((to, oi) => checkJump(to ?? '', i, ['fields', i, 'optionNext', oi]))
+    })
   })
 
 export type FormInput = z.input<typeof formSchema>
 export type FormValues = z.output<typeof formSchema>
+
+/* --------------------------------- sections --------------------------------- */
+
+/** One page of a form: a "Judul bagian" and everything asked under it. */
+export interface FormSection {
+  /** The id of the section item that opens it; empty for a form that starts with questions. */
+  id: string
+  title: string
+  help: string
+  /** Everything shown on the page. The section item that opens it is not among them. */
+  fields: FormField[]
+  /** SECTION_NEXT, SECTION_SUBMIT, or the id of a later section. */
+  next: string
+}
+
+/**
+ * The form as the pages a respondent walks through, one per "Judul bagian",
+ * with an opening page for anything asked before the first one. A form
+ * without a single section item is one page, which is how every form behaved
+ * before sections could be jumped between.
+ */
+export function formSections(fields: FormField[]): FormSection[] {
+  const out: FormSection[] = []
+  const open = (id: string, title: string, help: string, next: string) => out.push({ id, title, help, fields: [], next })
+  for (const f of fields) {
+    if (f.type === 'section') open(f.id, f.label, f.help ?? '', f.nextSection || SECTION_NEXT)
+    else {
+      if (!out.length) open('', '', '', SECTION_NEXT)
+      out[out.length - 1]!.fields.push(f)
+    }
+  }
+  if (!out.length) open('', '', '', SECTION_NEXT)
+  return out
+}
+
+/**
+ * The route a page takes once it has been answered: its own, unless an answer
+ * given on it says otherwise. When several questions on one page carry
+ * per-option routes, the last one answered wins — the same way Google Forms
+ * resolves a page with more than one branching question.
+ */
+export function sectionRoute(section: FormSection, answers?: FormAnswers): string {
+  let route = section.next || SECTION_NEXT
+  if (!answers) return route
+  for (const f of section.fields) {
+    if (!canBranch(f.type) || !hasOptionNext(f)) continue
+    const a = answers[f.id]
+    if (typeof a !== 'string' || !a) continue
+    // An "Lainnya: …" answer is not one of the listed options, so it never
+    // routes: indexOf gives -1 and the page keeps its own route.
+    const to = optionNextSection(f, (f.options ?? []).indexOf(a))
+    if (to) route = to
+  }
+  return route
+}
+
+/** A route as a page index. Forward only; null when the form ends here. */
+function routeTo(sections: FormSection[], at: number, route: string): number | null {
+  if (route === SECTION_SUBMIT) return null
+  if (route && route !== SECTION_NEXT) {
+    const to = sections.findIndex((s) => s.id === route)
+    // A jump whose section has since been deleted or moved up falls back to
+    // simply carrying on, rather than ending the form early.
+    if (to > at) return to
+  }
+  return at + 1 < sections.length ? at + 1 : null
+}
+
+/**
+ * The page shown after the one at `at`, or null when the form ends there.
+ * Without `answers` this reads the form's own routes only, which is what the
+ * console needs while the form is still being built.
+ */
+export function sectionAfter(sections: FormSection[], at: number, answers?: FormAnswers): number | null {
+  const here = sections[at]
+  if (!here) return null
+  return routeTo(sections, at, sectionRoute(here, answers))
+}
+
+/** Every page a respondent passes through, in order. Sections jumped over never appear. */
+export function sectionPath(sections: FormSection[], answers?: FormAnswers): number[] {
+  const path: number[] = []
+  for (let at: number | null = 0; at !== null && !path.includes(at); at = sectionAfter(sections, at, answers)) path.push(at)
+  return path
+}
+
+/**
+ * The questions actually asked: those on the path the routes lay out. A
+ * question in a section nothing leads to is never shown, so it is never
+ * required and never validated. Pass the answers and the path follows the
+ * branches the respondent actually took.
+ */
+export function reachableFields(fields: FormField[], answers?: FormAnswers): FormField[] {
+  const sections = formSections(fields)
+  // The "Judul bagian" items themselves are headings, not questions, so they
+  // never come back from here whether the form has one page or ten.
+  return sectionPath(sections, answers).flatMap((i) => sections[i]!.fields)
+}
+
+/** Every page this one can lead to, over every answer someone might give. */
+function sectionTargets(sections: FormSection[], at: number): number[] {
+  const here = sections[at]
+  if (!here) return []
+  // The page's own route stays in the running even when every option of a
+  // branching question names a destination: an unanswered question falls back
+  // to it, so a section it leads to is not unreachable.
+  const routes = [here.next || SECTION_NEXT]
+  for (const f of here.fields) {
+    if (!canBranch(f.type)) continue
+    for (const to of f.optionNext ?? []) if (to) routes.push(to)
+  }
+  const out = new Set<number>()
+  for (const r of routes) {
+    const i = routeTo(sections, at, r)
+    if (i !== null) out.add(i)
+  }
+  return [...out]
+}
+
+/** Section indexes nothing leads to, for the console to flag while the form is built. */
+export function unreachableSections(sections: FormSection[]): number[] {
+  const seen = new Set([0])
+  for (const queue = [0]; queue.length; ) {
+    for (const n of sectionTargets(sections, queue.shift()!)) {
+      if (seen.has(n)) continue
+      seen.add(n)
+      queue.push(n)
+    }
+  }
+  return sections.map((_, i) => i).filter((i) => !seen.has(i))
+}
 
 /* ---------------------------------- status ---------------------------------- */
 
@@ -506,7 +765,7 @@ export function checkAnswers(fields: FormField[], raw: Record<string, unknown>):
       case 'dropdown': {
         const s = String(v)
         const picked = pickOption(f, s)
-        if (picked === null) { errors[f.id] = f.allowOther && s.startsWith(OTHER_PREFIX) ? 'Tuliskan jawaban “Lainnya”.' : 'Pilihan tidak dikenal.'; break }
+        if (picked === null) { errors[f.id] = f.allowOther && isOtherAnswer(s) ? `Tuliskan jawaban “${otherLabelOf(f)}”.` : 'Pilihan tidak dikenal.'; break }
         answers[f.id] = picked
         break
       }
@@ -548,7 +807,7 @@ export function checkAnswers(fields: FormField[], raw: Record<string, unknown>):
 function pickOption(f: FormField, s: string): string | null {
   const hit = (f.options ?? []).find((o) => o.toLocaleLowerCase('id-ID') === s.toLocaleLowerCase('id-ID'))
   if (hit) return hit
-  if (f.allowOther && f.type !== 'dropdown' && s.startsWith(OTHER_PREFIX)) {
+  if (f.allowOther && f.type !== 'dropdown' && isOtherAnswer(s)) {
     const rest = s.slice(OTHER_PREFIX.length).trim().slice(0, 300)
     return rest ? `${OTHER_PREFIX}${rest}` : null
   }
@@ -584,8 +843,8 @@ export function answerText(f: FormField, v: FormAnswer | undefined): string {
     return `${d}/${m}/${y}`
   }
   if (typeof v === 'number') return idNumber.format(v)
-  if (Array.isArray(v)) return v.join(', ')
-  return v
+  if (Array.isArray(v)) return v.map((x) => otherAnswerText(f, String(x))).join(', ')
+  return otherAnswerText(f, v)
 }
 
 /* ---------------------------------- charts ---------------------------------- */
@@ -611,7 +870,7 @@ export function questionChart(f: FormField, answers: (FormAnswer | undefined)[])
       else if (String(one).startsWith(OTHER_PREFIX)) other++
     }
   }
-  if (other || (f.allowOther && f.type !== 'scale')) { labels.push(OTHER_LABEL); counts.push(other) }
+  if (other || (f.allowOther && f.type !== 'scale')) { labels.push(otherLabelOf(f)); counts.push(other) }
   if (f.type === 'scale') {
     if (f.minLabel) labels[0] = `${labels[0]} · ${f.minLabel}`
     if (f.maxLabel) labels[labels.length - 1] = `${labels[labels.length - 1]} · ${f.maxLabel}`
@@ -670,6 +929,8 @@ export interface PublicForm {
   /** Shown only when the form asks to show its progress. */
   progress: { responses: number; target: number | null } | null
   closesAt: string | null
+  /** After sending, show a link to fill the form again. */
+  allowAnother: boolean
 }
 
 export const DEFAULT_FORM_SUCCESS = 'Terima kasih, jawaban Anda sudah kami terima.'

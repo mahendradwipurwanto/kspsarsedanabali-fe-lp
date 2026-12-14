@@ -20,12 +20,10 @@ export async function generateMetadata(): Promise<Metadata> {
   })
 }
 
-export default async function SimulationPage({
-  searchParams,
-}: {
-  searchParams: Promise<{ jenis?: string; produk?: string; nominal?: string; tenor?: string }>
-}) {
-  const [page, sp] = await Promise.all([getPage(SLUG), searchParams])
+// The query a link opens this page with (?produk=, ?jenis=, …) is read in the
+// browser by the simulation block, so the page itself stays cached.
+export default async function SimulationPage() {
+  const page = await getPage(SLUG)
   if (!page) {
     return (
       <Band>
@@ -36,7 +34,7 @@ export default async function SimulationPage({
     )
   }
 
-  const ctx = await getBlockContext(page.blocks, { basePath: '/simulasi', query: sp })
+  const ctx = await getBlockContext(page.blocks, { basePath: '/simulasi' })
   const faqs = (ctx.faqs ?? []).filter((f) => f.category === 'pinjaman' || f.category === 'simpanan')
 
   return (

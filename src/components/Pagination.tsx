@@ -6,7 +6,8 @@ import { Icon } from './ui'
  * `noindex` on page 2+ would orphan older posts from the index.
  */
 export function Pagination({ page, totalPages, basePath }: { page: number; totalPages: number; basePath: string }) {
-  const href = (n: number) => (n === 1 ? basePath : `${basePath}?page=${n}`)
+  // A path segment, not `?page=`: reading the query made the index render on every request.
+  const href = (n: number) => (n === 1 ? basePath : `${basePath}/halaman/${n}`)
 
   const window = 1
   const pages: (number | 'gap')[] = []

@@ -72,6 +72,8 @@ const config: NextConfig = {
       { source: '/index.php', destination: '/', permanent: true },
       { source: '/produk-simpanan/:slug', destination: '/produk/simpanan/:slug', permanent: true },
       { source: '/produk-pinjaman/:slug', destination: '/produk/pinjaman/:slug', permanent: true },
+      // The news index moved its page number from `?page=` into the path so it can be cached.
+      { source: '/berita', has: [{ type: 'query', key: 'page', value: '(?<n>[2-9]|[1-9]\\d+)' }], destination: '/berita/halaman/:n', permanent: true },
     ]
   },
 }

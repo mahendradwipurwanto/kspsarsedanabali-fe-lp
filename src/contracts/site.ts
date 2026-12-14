@@ -395,6 +395,32 @@ export function mediaSrc(value: string | null | undefined, opts: { publicBase?: 
   return `${opts.proxyBase ?? ''}/api/media/${encodeURIComponent(value)}`
 }
 
+/**
+ * The same file through the website's own `/api/media/…`, never the bucket.
+ *
+ * What has to come from one origin asks for it here: a PDF read with pdf.js
+ * (another origin would need a CORS rule the bucket has not got) and a link
+ * that saves a file (a browser ignores `download` across origins).
+ */
+export function mediaProxySrc(value: string | null | undefined, opts: { proxyBase?: string } = {}): string {
+  if (!value) return ''
+  if (/^https?:\/\//.test(value)) return value
+  if (value.startsWith('/api/media/')) return `${opts.proxyBase ?? ''}${value}`
+  if (value.startsWith('/')) return value
+  return `${opts.proxyBase ?? ''}/api/media/${encodeURIComponent(value)}`
+}
+
+/**
+ * The same file as a link that saves it instead of opening it: the proxy is
+ * what can answer with `content-disposition: attachment`.
+ */
+export function mediaDownloadSrc(value: string | null | undefined, opts: { proxyBase?: string } = {}): string {
+  if (!value) return ''
+  const src = mediaProxySrc(value, opts)
+  // Anything already absolute, or a path of the site's own, is served as it is.
+  return /^https?:\/\//.test(value) || (value.startsWith('/') && !value.startsWith('/api/media/')) ? src : `${src}?download=1`
+}
+
 /* ────────────────────────── SEO infrastructure ─────────────────────────── */
 
 /**
