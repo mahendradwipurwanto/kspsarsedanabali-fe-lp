@@ -1,5 +1,6 @@
 import { z } from 'zod'
 import type { ChartData } from './data-source'
+import { MEMBER_ATTRS, MEMBER_ATTR_LABELS, type MemberAttr, type MemberHint } from './member'
 
 /**
  * Formulir: forms the koperasi builds in the console and sends out by link.
@@ -268,6 +269,52 @@ export interface FormField {
    * later section to skip ahead to. Empty reads as SECTION_NEXT.
    */
   nextSection?: string
+  /**
+   * Linked to Data Nasabah. The question marked "name" offers members as the
+   * respondent types; picking one fills every other linked question — the
+   * member number, the address, the group code — from the same record.
+   */
+  member?: MemberAttr | null
+  /** The "name" question only: refuse a name that is not picked from the list. */
+  memberStrict?: boolean
+}
+
+/* ------------------------------ Data Nasabah link ----------------------------- */
+
+/** Which kinds of question each attribute may fill. */
+export const MEMBER_LINK_TYPES: Record<MemberAttr, readonly FormFieldType[]> = {
+  name: ['short_text'],
+  memberNo: ['short_text'],
+  address: ['short_text', 'long_text'],
+  groupCode: ['short_text', 'choice', 'dropdown'],
+}
+export const canLinkMember = (t: FormFieldType, attr: MemberAttr) => MEMBER_LINK_TYPES[attr].includes(t)
+/** The attributes a question of this kind may be linked to. */
+export const memberAttrsFor = (t: FormFieldType): MemberAttr[] => MEMBER_ATTRS.filter((a) => canLinkMember(t, a))
+
+/** The question that looks members up, when the form has one. */
+export const memberLookupField = (fields: FormField[]): FormField | undefined => fields.find((f) => f.member === 'name' && f.type === 'short_text')
+
+/** The member's value for a linked question, as its box holds it; null when it fits none of its options. */
+export function memberFillValue(f: FormField, m: Pick<MemberHint, 'name' | 'memberNo' | 'address' | 'groupCode'>): string | null {
+  if (!f.member) return null
+  const raw = (m[f.member] ?? '').trim()
+  if (!raw) return ''
+  if (hasOptions(f.type)) {
+    const lower = (s: string) => s.trim().toLocaleLowerCase('id-ID')
+    const opts = f.options ?? []
+    // "G01", or an option written as "G01 - Regu Melati" / "G01: Melati".
+    return opts.find((o) => lower(o) === lower(raw)) ?? opts.find((o) => lower(o.split(/\s*[-–:|]\s*|\s+/)[0] ?? '') === lower(raw)) ?? null
+  }
+  if (f.type === 'short_text') {
+    // The box beside a fixed start holds only what follows it.
+    let v = raw
+    const prefix = f.prefix ?? ''
+    if (prefix && v.toUpperCase().startsWith(prefix.toUpperCase())) v = v.slice(prefix.length)
+    if (f.digitsOnly) v = v.replace(/\D/g, '')
+    return f.maxLength ? v.slice(0, f.maxLength) : v.slice(0, 500)
+  }
+  return raw.slice(0, FORM_TEXT_MAX)
 }
 
 /** How many answers an option is after, by its position; null when none is set. */
@@ -377,6 +424,8 @@ export const formFieldSchema = z
     optionTargets: z.array(z.number().int().min(1).max(FORM_OPTION_TARGET_MAX).nullable()).max(FORM_MAX_OPTIONS).optional(),
     optionNext: z.array(z.string().trim().max(16).nullable()).max(FORM_MAX_OPTIONS).optional(),
     nextSection: z.string().trim().max(16).optional().default(''),
+    member: z.enum(MEMBER_ATTRS).nullable().optional(),
+    memberStrict: z.boolean().optional().default(false),
     prefix: z.string().max(40).optional().default(''),
     digitsOnly: z.boolean().optional().default(false),
     minLength: z.number().int().min(1).max(FORM_TEXT_MAX).nullable().optional(),
@@ -429,6 +478,9 @@ export const formFieldSchema = z
       if (!canBranch(f.type)) ctx.addIssue({ code: 'custom', path: ['optionNext'], message: 'Hanya pilihan ganda dan dropdown yang bisa membuka bagian berdasarkan jawaban' })
       else if (f.optionNext.length > (f.options?.length ?? 0)) ctx.addIssue({ code: 'custom', path: ['optionNext'], message: 'Tujuan pilihan tidak cocok dengan jumlah pilihannya' })
     }
+    if (f.member && !canLinkMember(f.type, f.member)) {
+      ctx.addIssue({ code: 'custom', path: ['member'], message: `Pertanyaan jenis ini tidak bisa diisi ${MEMBER_ATTR_LABELS[f.member].toLowerCase()} dari Data Nasabah` })
+    }
     if (f.type === 'number' && f.min != null && f.max != null && f.min > f.max) {
       ctx.addIssue({ code: 'custom', path: ['max'], message: 'Batas atas lebih kecil dari batas bawah' })
     }
@@ -461,6 +513,17 @@ export const formSchema = z
     })
     if (f.opensAt && f.closesAt && new Date(f.opensAt) >= new Date(f.closesAt)) {
       ctx.addIssue({ code: 'custom', path: ['closesAt'], message: 'Waktu tutup harus setelah waktu buka' })
+    }
+    // Data Nasabah: one question per attribute, and something to look the member up by.
+    const linked = new Map<MemberAttr, number>()
+    f.fields.forEach((x, i) => {
+      if (!x.member) return
+      if (linked.has(x.member)) ctx.addIssue({ code: 'custom', path: ['fields', i, 'member'], message: `${MEMBER_ATTR_LABELS[x.member]} dari Data Nasabah sudah dipakai pertanyaan lain` })
+      else linked.set(x.member, i)
+    })
+    if (linked.size && !linked.has('name')) {
+      const [first] = [...linked.values()]
+      ctx.addIssue({ code: 'custom', path: ['fields', first!, 'member'], message: 'Hubungkan juga satu pertanyaan “Nama” ke Data Nasabah: dari situ anggota dicari dan dipilih' })
     }
     if (f.closeAtTarget && !f.targetResponses) ctx.addIssue({ code: 'custom', path: ['targetResponses'], message: 'Isi target responden dulu' })
     // A jump only ever goes forward: that alone is what keeps a form from

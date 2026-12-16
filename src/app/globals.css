@@ -400,6 +400,36 @@ body {
 @keyframes ledger { from { transform: translateX(0) } to { transform: translateX(-50%) } }
 .ledger { animation: ledger 48s linear infinite; }
 
+/* ── Scrollbars ───────────────────────────────────────────────────────────
+   A slim navy thumb on the page and in every scrolling box (menus, tables,
+   the form's member list), in place of the OS default. Chromium and Safari
+   draw it from the ::-webkit-scrollbar parts, which allow the rounded inset
+   thumb and the hover state; Firefox only reads scrollbar-width / -color, and
+   Chromium 121+ ignores the webkit parts wherever those two are set, so they
+   go to Firefox alone. Dark bands get a light thumb. */
+:root { --sb-thumb: var(--color-ink-300); --sb-thumb-hover: var(--color-ink-400); --sb-track: transparent; }
+[data-scroll='dark'], .bg-ink-900, .bg-ink-950, .bg-night-900, .bg-night-950 { --sb-thumb: rgb(255 255 255 / 0.25); --sb-thumb-hover: rgb(255 255 255 / 0.4); }
+html { --sb-track: var(--color-ink-50); }
+
+::-webkit-scrollbar { width: 10px; height: 10px; }
+::-webkit-scrollbar-track { background: var(--sb-track); }
+::-webkit-scrollbar-thumb {
+  background: var(--sb-thumb);
+  border-radius: 999px;
+  border: 2.5px solid transparent;
+  background-clip: padding-box;
+  min-height: 40px;
+}
+::-webkit-scrollbar-thumb:hover { background: var(--sb-thumb-hover); background-clip: padding-box; }
+::-webkit-scrollbar-thumb:active { background: var(--color-green-600); background-clip: padding-box; }
+::-webkit-scrollbar-corner { background: transparent; }
+/* Boxes inside the page scroll over their own background, not a grey band. */
+body *::-webkit-scrollbar-track { background: transparent; }
+
+@supports (-moz-appearance: none) {
+  * { scrollbar-width: thin; scrollbar-color: var(--sb-thumb) transparent; }
+}
+
 .rail { scrollbar-width: none; -ms-overflow-style: none; }
 .rail::-webkit-scrollbar { display: none; }
 .clamp-2 { display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
