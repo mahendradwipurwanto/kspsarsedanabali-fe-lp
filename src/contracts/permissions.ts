@@ -65,6 +65,14 @@ export const PERMISSIONS = {
   // so setting and reading them is kept to the roles that run the koperasi.
   'forms:targets': 'Mengatur dan melihat target per pilihan di formulir',
 
+  // Data Nasabah: the membership list a form looks members up in. It is the
+  // whole membership's names and addresses at once, so reading it is its own
+  // permission; connecting it to the core system (USSI) is another.
+  'members:read': 'Melihat data nasabah (nama, nomor anggota, alamat, kode grup)',
+  'members:write': 'Menambah, mengubah, dan mengimpor data nasabah',
+  'members:delete': 'Menghapus data nasabah',
+  'members:sync': 'Mengatur sinkronisasi data nasabah dari sistem inti (USSI)',
+
   // Administration
   'users:read': 'Melihat daftar pengguna',
   'users:write': 'Menambah dan mengubah pengguna',
@@ -98,6 +106,7 @@ export const PERMISSION_GROUPS: { label: string; permissions: Permission[] }[] =
   },
   { label: 'Kritik & Saran', permissions: ['feedback:read', 'feedback:update', 'feedback:delete'] },
   { label: 'Formulir', permissions: ['forms:read', 'forms:write', 'forms:delete', 'forms:export', 'forms:targets'] },
+  { label: 'Data Nasabah', permissions: ['members:read', 'members:write', 'members:delete', 'members:sync'] },
   { label: 'Pengguna & Peran', permissions: ['users:read', 'users:write', 'users:delete', 'roles:read', 'roles:manage'] },
   { label: 'Sistem', permissions: ['analytics:read', 'settings:manage', 'redirects:manage', 'menus:manage', 'audit:read'] },
 ]

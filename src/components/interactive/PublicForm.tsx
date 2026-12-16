@@ -5,12 +5,14 @@ import Link from 'next/link'
 import {
   checkAnswers, formSections, isFileType, isImageKey, isPdfKey, mediaDownloadSrc, mediaProxySrc, mediaSrc, otherLabelOf, pictureCanDownload, pictureImages, scaleRange, sectionAfter, storedFileName, targetProgress, type FormAnswers, OTHER_PREFIX, OTHER_LABEL, FORM_IMAGE_MAX_SIDE, FORM_FILE_MAX_BYTES,
   FORM_DOC_ACCEPT, FORM_DOC_MAX_BYTES, FORM_DOC_TYPES, type FormField, type PublicForm,
+  memberLookupField, memberFillValue, type MemberHint,
 } from '@/contracts'
 import { API_BASE, apiPost, track } from '@/lib/client'
 import { Action, Icon } from '../ui'
 import { PdfReader } from './PdfReader'
 import { DateField } from './DateField'
 import { Field, Note, Select, field as fieldCls } from '../ui/form'
+import { MemberNameInput } from './MemberLookup'
 
 /* ───────────────────────────── uploading ──────────────────────────── */
 
@@ -502,6 +504,56 @@ export function PublicFormView({ form, bare = false }: {
   const [errors, setErrors] = useState<Record<string, string>>({})
   const [error, setError] = useState('')
   const [status, setStatus] = useState<'idle' | 'sending' | 'done'>('idle')
+
+  /**
+   * Data Nasabah: the member picked in the "Nama" question, and what picking
+   * them put in the other linked questions — so that typing a different name
+   * takes back exactly that, and nothing the member typed themselves.
+   */
+  const lookup = useMemo(() => memberLookupField(form.fields), [form.fields])
+  const [member, setMember] = useState<MemberHint | null>(null)
+  const filled = useRef<Record<string, string>>({})
+  const searchMembers = useCallback(async (q: string, signal: AbortSignal): Promise<MemberHint[]> => {
+    const res = await fetch(`${API_BASE}/v1/public/forms/${encodeURIComponent(form.slug)}/members?q=${encodeURIComponent(q)}`, { signal, cache: 'no-store' })
+    if (!res.ok) throw new Error(String(res.status))
+    return ((await res.json()) as { data: MemberHint[] }).data
+  }, [form.slug])
+
+  function pickMember(h: MemberHint) {
+    if (!lookup) return
+    const next: Record<string, string> = { [lookup.id]: h.name }
+    filled.current = {}
+    for (const f of form.fields) {
+      if (!f.member || f.member === 'name') continue
+      const v = memberFillValue(f, h)
+      // A group code that matches none of the listed options is left for the member to choose.
+      if (v === null) continue
+      next[f.id] = v
+      filled.current[f.id] = v
+    }
+    setMember(h)
+    setValues((x) => ({ ...x, ...next }))
+    setErrors((x) => { const n = { ...x }; for (const k of Object.keys(next)) delete n[k]; return n })
+  }
+
+  function typeName(text: string) {
+    if (!lookup) return
+    if (member) {
+      // Another name: what the previous pick filled in goes, what was typed by hand stays.
+      const undo = filled.current
+      setValues((x) => {
+        const n = { ...x }
+        for (const [k, v] of Object.entries(undo)) if (n[k] === v) delete n[k]
+        return n
+      })
+      filled.current = {}
+      setMember(null)
+    }
+    set(lookup.id, text)
+  }
+
+  /** A linked question filled from the record, held as it is when only a picked name is accepted. */
+  const locked = (f: FormField) => !!(member && lookup?.memberStrict && f.member && f.member !== 'name' && filled.current[f.id] !== undefined && values[f.id] === filled.current[f.id])
   const [success, setSuccess] = useState('')
 
   const set = (id: string, v: string | string[]) => {
@@ -541,6 +593,7 @@ export function PublicFormView({ form, bare = false }: {
     for (const up of Object.values(sigUploads.current)) if (up.timer) clearTimeout(up.timer)
     sigUploads.current = {}
     setValues({}); setOthers({}); setImages({}); setDocs({}); setSigned({})
+    setMember(null); filled.current = {}
     setErrors({}); setError(''); setSuccess(''); setStatus('idle')
     setAt(0); setTrail([])
     window.scrollTo({ top: 0, behavior: 'smooth' })
@@ -693,6 +746,23 @@ export function PublicFormView({ form, bare = false }: {
     const v = values[f.id]
     const err = errors[f.id]
     const text = typeof v === 'string' ? v : ''
+    const held = locked(f)
+    if (lookup && f.id === lookup.id) {
+      return (
+        <MemberNameInput
+          id={id}
+          value={text}
+          onChange={typeName}
+          onPick={pickMember}
+          picked={member}
+          search={searchMembers}
+          placeholder={f.placeholder || undefined}
+          invalid={!!err}
+          strict={!!f.memberStrict}
+          className={fieldCls}
+        />
+      )
+    }
     switch (f.type) {
       case 'short_text':
       case 'email':
@@ -720,9 +790,10 @@ export function PublicFormView({ form, bare = false }: {
             // Without a length set, room for a pasted number with its start, which the handler then trims.
             maxLength={f.type === 'short_text' ? (f.maxLength ? f.maxLength + (prefix?.length ?? 0) : 500) : 200}
             placeholder={f.placeholder || undefined}
+            readOnly={held}
             aria-invalid={err ? true : undefined}
             aria-describedby={prefix ? `${id}-prefix` : undefined}
-            className={prefix ? `${fieldCls} !rounded-l-none` : fieldCls}
+            className={`${prefix ? `${fieldCls} !rounded-l-none` : fieldCls}${held ? ' !bg-paper' : ''}`}
           />
         )
         if (!prefix) return box
@@ -737,11 +808,11 @@ export function PublicFormView({ form, bare = false }: {
         )
       }
       case 'long_text':
-        return <textarea id={id} value={text} onChange={(e) => set(f.id, e.target.value)} rows={4} maxLength={f.maxLength ?? 4000} placeholder={f.placeholder || undefined} aria-invalid={err ? true : undefined} className={fieldCls} />
+        return <textarea id={id} value={text} onChange={(e) => set(f.id, e.target.value)} rows={4} maxLength={f.maxLength ?? 4000} placeholder={f.placeholder || undefined} readOnly={held} aria-invalid={err ? true : undefined} className={`${fieldCls}${held ? ' !bg-paper' : ''}`} />
       case 'date':
         return <DateField id={id} value={text} label={f.label} invalid={!!err} onChange={(v) => set(f.id, v)} className="max-w-[260px]" />
       case 'dropdown':
-        return <Select id={id} value={text} onChange={(x) => set(f.id, x)} placeholder="Pilih…" options={(f.options ?? []).map((o) => ({ value: o, label: o }))} />
+        return <Select id={id} value={text} onChange={(x) => set(f.id, x)} disabled={held} placeholder="Pilih…" options={(f.options ?? []).map((o) => ({ value: o, label: o }))} />
       case 'choice':
       case 'checkboxes': {
         const multi = f.type === 'checkboxes'
@@ -757,8 +828,9 @@ export function PublicFormView({ form, bare = false }: {
                     type="button"
                     role={multi ? 'checkbox' : 'radio'}
                     aria-checked={on}
-                    onClick={() => set(f.id, multi ? (on ? picked.filter((x) => x !== o) : [...picked, o]) : o)}
-                    className={`${choiceBox(on)} w-full text-left`}
+                    disabled={held && !on}
+                    onClick={() => { if (!held) set(f.id, multi ? (on ? picked.filter((x) => x !== o) : [...picked, o]) : o) }}
+                    className={`${choiceBox(on)} w-full text-left disabled:cursor-not-allowed disabled:opacity-50`}
                   >
                     <Marker round={!multi} on={on} />
                     <span className="min-w-0 flex-1">{o === OTHER_LABEL ? otherLabelOf(f) : o}</span>
@@ -906,6 +978,11 @@ export function PublicFormView({ form, bare = false }: {
             <div key={f.id} id={`q-${f.id}`} className="scroll-mt-24">
               <Field label={f.label} htmlFor={`q-${f.id}-input`} required={f.required} error={errors[f.id]} hint={f.help || undefined}>
                 {render(f)}
+                {member && f.member && f.member !== 'name' && filled.current[f.id] === undefined && !values[f.id] ? (
+                  <p className="mt-2 text-[12.5px] text-ink-500">Tidak ada pilihan yang cocok dengan data nasabah; pilih sendiri.</p>
+                ) : member && locked(f) ? (
+                  <p className="mt-2 text-[12.5px] text-ink-400">Terisi dari data nasabah.</p>
+                ) : null}
               </Field>
             </div>
           ),
