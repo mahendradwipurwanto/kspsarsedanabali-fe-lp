@@ -121,9 +121,14 @@ export function memberMappingProblem(headers: string[], mapping: Partial<MemberM
   for (const attr of MEMBER_REQUIRED_ATTRS) {
     if (!mapping[attr]) return `Pilih kolom untuk ${MEMBER_ATTR_LABELS[attr].toLowerCase()}.`
   }
+  const seen = new Map<string, MemberAttr>()
   for (const attr of MEMBER_ATTRS) {
     const col = mapping[attr]
-    if (col && !headers.includes(col)) return `Kolom “${col}” untuk ${MEMBER_ATTR_LABELS[attr].toLowerCase()} tidak ada di data.`
+    if (!col) continue
+    if (!headers.includes(col)) return `Kolom “${col}” untuk ${MEMBER_ATTR_LABELS[attr].toLowerCase()} tidak ada di data.`
+    const other = seen.get(col)
+    if (other) return `Kolom “${col}” dipakai untuk ${MEMBER_ATTR_LABELS[other].toLowerCase()} dan ${MEMBER_ATTR_LABELS[attr].toLowerCase()} sekaligus. Pilih kolom yang berbeda.`
+    seen.set(col, attr)
   }
   return null
 }
@@ -133,6 +138,59 @@ export type MemberCell = string | number | boolean | null | undefined
 export interface MemberTable {
   headers: string[]
   rows: MemberCell[][]
+  /** The row number each data row has in the file (1 = its first line), so a problem can be found in Excel. */
+  rowNumbers?: number[]
+}
+
+/* ------------------------------ sheets and headings ------------------------------ */
+
+/** How far down a sheet the heading row is looked for: a USSI report puts a title and a date above it. */
+export const MEMBER_HEADER_SCAN_ROWS = 30
+
+const cellIsBlank = (c: MemberCell) => c === null || c === undefined || String(c).trim() === ''
+const rowIsBlank = (r: MemberCell[] | undefined) => !r || r.every(cellIsBlank)
+
+/**
+ * Which row of a sheet holds the column headings (0-based): the one among the
+ * first rows whose cells read most like the headings this list knows, so a
+ * report's title lines above it are skipped. The first non-empty row when
+ * nothing reads like a heading.
+ */
+export function detectHeaderRow(rows: MemberCell[][]): number {
+  const known = MEMBER_ATTRS.flatMap((a) => ALIASES[a].map(squash))
+  let best = -1, bestScore = 0
+  for (let i = 0; i < Math.min(rows.length, MEMBER_HEADER_SCAN_ROWS); i++) {
+    const cells = (rows[i] ?? []).filter((c) => !cellIsBlank(c)).map((c) => squash(String(c)))
+    const score = cells.filter((c) => known.includes(c)).length * 2 + cells.filter((c) => !known.includes(c) && known.some((k) => c.includes(k))).length
+    if (score > bestScore) { best = i; bestScore = score }
+  }
+  if (best >= 0 && bestScore >= 2) return best
+  const first = rows.findIndex((r) => !rowIsBlank(r))
+  return first < 0 ? 0 : first
+}
+
+/** A sheet's rows as a table, its headings at `headerIndex` (0-based); empty rows dropped, their numbers kept. */
+export function sheetToTable(rows: MemberCell[][], headerIndex: number): MemberTable {
+  const head = rows[headerIndex] ?? []
+  const body: MemberCell[][] = []
+  const rowNumbers: number[] = []
+  for (let i = headerIndex + 1; i < rows.length; i++) {
+    if (rowIsBlank(rows[i])) continue
+    body.push(rows[i]!)
+    rowNumbers.push(i + 1)
+  }
+  let width = head.length
+  for (const r of body.slice(0, 500)) width = Math.max(width, r.length)
+  while (width > 0 && cellIsBlank(head[width - 1]) && body.slice(0, 500).every((r) => cellIsBlank(r[width - 1]))) width--
+  const headers = uniqueHeaders(Array.from({ length: width }, (_, i) => String(head[i] ?? '').trim() || `Kolom ${columnLetter(i)}`))
+  return { headers, rows: body.map((r) => headers.map((_, j) => r[j] ?? null)), rowNumbers }
+}
+
+/** "A", "B", … "AA": the way Excel names a column. */
+export function columnLetter(i: number): string {
+  let s = ''
+  for (let n = i + 1; n > 0; n = Math.floor((n - 1) / 26)) s = String.fromCharCode(65 + ((n - 1) % 26)) + s
+  return s
 }
 
 export interface MemberRowsResult {
@@ -145,26 +203,53 @@ export interface MemberRowsResult {
 
 const cellText = (v: MemberCell) => (v === null || v === undefined ? '' : typeof v === 'number' && Number.isInteger(v) ? String(v) : String(v))
 
-/** A table read from a file or a source, as members: blank rows ignored, bad rows reported, last duplicate kept. */
-export function rowsToMembers(table: MemberTable, mapping: MemberMapping): MemberRowsResult {
+/** One data row as read against the chosen columns. */
+export interface MemberRowCheck {
+  /** Its row number in the file. */
+  row: number
+  raw: { name: string; memberNo: string; address: string; groupCode: string }
+  /** Set when the row can be saved. */
+  value?: MemberValues
+  /** Why it cannot be. */
+  reason?: string
+  /** A later row carries the same member number, and that one is used. */
+  superseded?: boolean
+}
+
+/** Every non-empty row checked, in file order; a member number seen again marks the earlier row superseded. */
+export function analyzeMemberRows(table: MemberTable, mapping: MemberMapping): MemberRowCheck[] {
   const col = (attr: MemberAttr) => (mapping[attr] ? table.headers.indexOf(mapping[attr]) : -1)
   const at = { name: col('name'), memberNo: col('memberNo'), address: col('address'), groupCode: col('groupCode') }
-  const byNo = new Map<string, MemberValues>()
-  const skipped: MemberRowsResult['skipped'] = []
-  let duplicates = 0
+  const out: MemberRowCheck[] = []
+  const lastAt = new Map<string, number>()
   table.rows.forEach((cells, i) => {
     const get = (j: number) => (j < 0 ? '' : cellText(cells[j]))
     const raw = { name: get(at.name), memberNo: get(at.memberNo), address: get(at.address), groupCode: get(at.groupCode) }
     if (!raw.name.trim() && !raw.memberNo.trim()) return
+    const row = table.rowNumbers?.[i] ?? i + 2
     const parsed = memberSchema.safeParse(raw)
     if (!parsed.success) {
-      if (skipped.length < 200) skipped.push({ row: i + 2, reason: parsed.error.issues[0]?.message ?? 'Baris tidak valid' })
+      const issue = parsed.error.issues[0]
+      const field = issue?.path[0] as MemberAttr | undefined
+      out.push({ row, raw, reason: `${field && MEMBER_ATTR_LABELS[field] ? `${MEMBER_ATTR_LABELS[field]}: ` : ''}${issue?.message ?? 'Baris tidak valid'}` })
       return
     }
-    if (byNo.has(parsed.data.memberNo)) duplicates++
-    byNo.set(parsed.data.memberNo, parsed.data)
+    const prev = lastAt.get(parsed.data.memberNo)
+    if (prev !== undefined) out[prev]!.superseded = true
+    lastAt.set(parsed.data.memberNo, out.length)
+    out.push({ row, raw, value: parsed.data })
   })
-  return { members: [...byNo.values()], skipped, duplicates }
+  return out
+}
+
+/** A table read from a file or a source, as members: blank rows ignored, bad rows reported, last duplicate kept. */
+export function rowsToMembers(table: MemberTable, mapping: MemberMapping): MemberRowsResult {
+  const checks = analyzeMemberRows(table, mapping)
+  return {
+    members: checks.filter((c) => c.value && !c.superseded).map((c) => c.value!),
+    skipped: checks.filter((c) => c.reason).slice(0, 200).map((c) => ({ row: c.row, reason: c.reason! })),
+    duplicates: checks.filter((c) => c.superseded).length,
+  }
 }
 
 /**
@@ -198,11 +283,11 @@ export function jsonToMemberTable(json: unknown): MemberTable {
 }
 
 /**
- * CSV as a table, the way Excel and USSI write it: comma or semicolon
+ * CSV as rows, the way Excel and USSI write it: comma or semicolon
  * (whichever the heading line uses more), quoted cells with doubled quotes,
  * CRLF or LF, and a byte-order mark at the start.
  */
-export function csvToMemberTable(text: string): MemberTable {
+export function csvRows(text: string): string[][] {
   const src = text.replace(/^﻿/, '')
   const nl = src.search(/\r?\n/)
   const firstLine = nl < 0 ? src : src.slice(0, nl)
@@ -229,9 +314,14 @@ export function csvToMemberTable(text: string): MemberTable {
     } else cell += c
   }
   if (cell !== '' || row.length) { row.push(cell); rows.push(row) }
-  const nonEmpty = rows.filter((r) => r.some((x) => x.trim() !== ''))
-  const head = (nonEmpty.shift() ?? []).map((h, i) => h.trim() || `Kolom ${i + 1}`)
-  return { headers: uniqueHeaders(head), rows: nonEmpty }
+  return rows
+}
+
+/** CSV as a table, its first non-empty line as the headings. */
+export function csvToMemberTable(text: string): MemberTable {
+  const rows = csvRows(text)
+  const t = sheetToTable(rows, rows.findIndex((r) => r.some((x) => x.trim() !== '')))
+  return { headers: t.headers, rows: t.rows.map((r) => r.map((c) => String(c ?? ''))), rowNumbers: t.rowNumbers }
 }
 
 /** Headings made unique, so two "Alamat" columns can still be told apart: "Alamat", "Alamat (2)". */
@@ -271,11 +361,72 @@ export interface MemberImportPreview {
 export interface MemberImportResult {
   read: number
   created: number
+  /** Known members whose name, address, group or status changed. */
   updated: number
+  /** Known members carried by the file exactly as they already are. */
+  unchanged?: number
   deactivated: number
   skipped: { row: number; reason: string }[]
   duplicates: number
 }
+
+/** A file as the import wizard first reads it: what it is, its sheets, and the sheet chosen. */
+export interface MemberImportInspect {
+  kind: 'xlsx' | 'csv' | 'json'
+  sheets: { name: string; rows: number }[]
+  sheet: string
+  /** The heading row, 1-based as Excel counts it. */
+  headerRow: number
+  /** The first rows of the sheet as text, for choosing the heading row by eye. */
+  topRows: string[][]
+  headers: string[]
+  mapping: MemberMapping
+  /** A few non-empty values from each column, to tell the columns apart. */
+  columnSamples: Record<string, string[]>
+  sample: MemberCell[][]
+  totalRows: number
+}
+
+export type MemberRowStatus = 'new' | 'update' | 'same' | 'invalid' | 'duplicate'
+export const MEMBER_ROW_STATUS_LABELS: Record<MemberRowStatus, string> = {
+  new: 'Baru',
+  update: 'Diperbarui',
+  same: 'Tidak berubah',
+  invalid: 'Dilewati',
+  duplicate: 'Ganda',
+}
+
+export interface MemberPlanRow {
+  row: number
+  status: MemberRowStatus
+  name: string
+  memberNo: string
+  address: string
+  groupCode: string
+  reason?: string
+  /** For an update: what changes. */
+  changed?: (MemberAttr | 'isActive')[]
+}
+
+/** What an import would do, worked out against the members already stored, before anything is written. */
+export interface MemberImportPlan {
+  totalRows: number
+  created: number
+  updated: number
+  unchanged: number
+  invalid: number
+  duplicates: number
+  /** Switched off by "replace": active members the file does not carry. */
+  deactivate: number
+  /** Inactive members the file carries, switched on again. */
+  reactivate: number
+  /** Up to MEMBER_PLAN_ROWS rows of each kind, in file order. */
+  rows: Record<MemberRowStatus, MemberPlanRow[]>
+  warnings: string[]
+  /** Set when the import must not go ahead as chosen. */
+  blocked: string | null
+}
+export const MEMBER_PLAN_ROWS = 100
 
 /** The connection to the core system or any other source, as the console edits it. */
 export const MEMBER_SYNC_FORMATS = ['auto', 'json', 'csv'] as const
