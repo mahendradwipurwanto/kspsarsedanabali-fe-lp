@@ -71,6 +71,8 @@ export const FORM_MAX_FIELDS = 80
 export const FORM_MAX_OPTIONS = 40
 /** The most answers one option may be set to aim for. */
 export const FORM_OPTION_TARGET_MAX = 1_000_000
+/** The most group codes one short answer may carry a target for. */
+export const FORM_MAX_VALUE_TARGETS = 500
 
 /**
  * Where a form goes once a section is answered, as Google Forms' "Setelah
@@ -255,6 +257,14 @@ export interface FormField {
    */
   optionTargets?: (number | null)[]
   /**
+   * short_text linked to the member's group code: how many answers each group
+   * is after, the way optionTargets does it for a question with options. The
+   * answer is matched to a code ignoring case and surrounding spaces; answers
+   * matching no listed code count as "Kode lain". Only a role holding
+   * forms:targets may set them.
+   */
+  valueTargets?: FormValueTarget[]
+  /**
    * choice, dropdown: where the form goes when each option is the answer, one
    * entry per option in the same order. An entry is a later section's id,
    * SECTION_SUBMIT to end the form, or empty to leave the section's own route
@@ -322,6 +332,46 @@ export const optionTarget = (f: Pick<FormField, 'optionTargets'>, i: number): nu
 
 /** Whether any option of a question carries a target at all. */
 export const hasOptionTargets = (f: Pick<FormField, 'optionTargets'>): boolean => !!f.optionTargets?.some((t) => t != null)
+
+/* ------------------------- targets per group code ------------------------- */
+
+/** One group code and how many answers it is after. */
+export interface FormValueTarget { value: string; target: number }
+
+/** Whether a question may carry targets per answer: a short answer filled with the member's group code. */
+export const canValueTarget = (f: Pick<FormField, 'type' | 'member'>): boolean => f.type === 'short_text' && f.member === 'groupCode'
+
+/** Whether a question carries targets per answer that apply to it. */
+export const hasValueTargets = (f: Pick<FormField, 'type' | 'member' | 'valueTargets'>): boolean => canValueTarget(f) && !!f.valueTargets?.length
+
+/** A group code as answers are matched against it: "g01 " and "G01" are one group. */
+export const valueTargetKey = (s: string) => s.trim().toLocaleUpperCase('id-ID')
+
+export interface ValueTargetTally {
+  rows: { value: string; count: number; target: number }[]
+  /** Answers matching none of the listed codes. */
+  other: number
+  /** Distinct codes among those other answers, most answered first, at most 10. */
+  otherValues: { value: string; count: number }[]
+}
+
+/** A short answer's answers counted per group code, in the order the codes were listed. */
+export function valueTargetTally(f: Pick<FormField, 'valueTargets'>, values: unknown[]): ValueTargetTally {
+  const listed = f.valueTargets ?? []
+  const counts = new Map<string, number>()
+  for (const v of values) {
+    if (typeof v !== 'string' || !v.trim()) continue
+    const k = valueTargetKey(v)
+    counts.set(k, (counts.get(k) ?? 0) + 1)
+  }
+  const keys = new Set(listed.map((t) => valueTargetKey(t.value)))
+  const rest = [...counts].filter(([k]) => !keys.has(k)).sort((a, b) => b[1] - a[1])
+  return {
+    rows: listed.map((t) => ({ value: t.value, count: counts.get(valueTargetKey(t.value)) ?? 0, target: t.target })),
+    other: rest.reduce((n, [, c]) => n + c, 0),
+    otherValues: rest.slice(0, 10).map(([value, count]) => ({ value, count })),
+  }
+}
 
 /**
  * Targets as one entry per option, padded with nulls and trimmed to fit.
@@ -423,6 +473,13 @@ export const formFieldSchema = z
     images: z.array(z.string().trim().min(1).max(600)).max(FORM_MAX_PICTURES, `Paling banyak ${FORM_MAX_PICTURES} gambar`).optional(),
     optionTargets: z.array(z.number().int().min(1).max(FORM_OPTION_TARGET_MAX).nullable()).max(FORM_MAX_OPTIONS).optional(),
     optionNext: z.array(z.string().trim().max(16).nullable()).max(FORM_MAX_OPTIONS).optional(),
+    valueTargets: z
+      .array(z.object({
+        value: z.string().trim().min(1, 'Kode grup tidak boleh kosong').max(60),
+        target: z.number().int().min(1, 'Isi target tiap kode grup').max(FORM_OPTION_TARGET_MAX),
+      }))
+      .max(FORM_MAX_VALUE_TARGETS, `Paling banyak ${FORM_MAX_VALUE_TARGETS} kode grup`)
+      .optional(),
     nextSection: z.string().trim().max(16).optional().default(''),
     member: z.enum(MEMBER_ATTRS).nullable().optional(),
     memberStrict: z.boolean().optional().default(false),
@@ -473,6 +530,15 @@ export const formFieldSchema = z
     if (f.optionTargets?.length) {
       if (!hasOptions(f.type)) ctx.addIssue({ code: 'custom', path: ['optionTargets'], message: 'Target pilihan hanya untuk pertanyaan berpilihan' })
       else if (f.optionTargets.length > (f.options?.length ?? 0)) ctx.addIssue({ code: 'custom', path: ['optionTargets'], message: 'Target pilihan tidak cocok dengan jumlah pilihannya' })
+    }
+    if (f.valueTargets?.length) {
+      if (!canValueTarget(f)) ctx.addIssue({ code: 'custom', path: ['valueTargets'], message: 'Target per kode grup hanya untuk jawaban singkat yang diisi kode grup dari Data Nasabah' })
+      const seen = new Set<string>()
+      for (const t of f.valueTargets) {
+        const k = valueTargetKey(t.value)
+        if (seen.has(k)) ctx.addIssue({ code: 'custom', path: ['valueTargets'], message: `Kode grup "${t.value}" tertulis dua kali` })
+        seen.add(k)
+      }
     }
     if (f.optionNext?.some((x) => !!x)) {
       if (!canBranch(f.type)) ctx.addIssue({ code: 'custom', path: ['optionNext'], message: 'Hanya pilihan ganda dan dropdown yang bisa membuka bagian berdasarkan jawaban' })

@@ -475,6 +475,12 @@ export function memberSyncDue(s: Pick<MemberSyncStatus, 'enabled' | 'intervalHou
 
 /* --------------------------------- in forms --------------------------------- */
 
+/** One group code in Data Nasabah and how many active members carry it: what a form's targets per group start from. */
+export interface MemberGroup {
+  code: string
+  members: number
+}
+
 /** A member as a form's hint list shows it. `used` when their number already sent this form. */
 export interface MemberHint {
   id: string
