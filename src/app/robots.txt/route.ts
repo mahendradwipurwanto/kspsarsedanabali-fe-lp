@@ -33,7 +33,14 @@ export async function GET() {
         .filter((p) => p.startsWith('/') || p.startsWith('*'))
 
     lines.push('User-agent: *')
-    for (const path of ['/', ...clean(seo.robotsAllow)]) lines.push(`Allow: ${path}`)
+    // The two Allow rules below have to outlive the Disallow rules under them:
+    // a crawler follows the longest matching rule, so `/_next/static/` wins
+    // over `/_next/`. Without them Googlebot fetches the page and nothing else
+    // — no stylesheet, no script, no image — and renders it as raw HTML, which
+    // is what the URL inspection screenshot showed. `/api/` stays closed, but
+    // every picture on the site is served through `/api/media/`.
+    const allow = ['/', '/_next/static/', '/api/media/', ...clean(seo.robotsAllow)]
+    for (const path of [...new Set(allow)]) lines.push(`Allow: ${path}`)
     for (const path of ['/profiling/hasil', '/pratinjau/', '/api/', '/_next/', '/*?utm_*', ...clean(seo.robotsDisallow)]) {
       lines.push(`Disallow: ${path}`)
     }
