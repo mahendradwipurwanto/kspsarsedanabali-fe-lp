@@ -1,6 +1,6 @@
 import type { Metadata } from 'next'
 import { notFound } from 'next/navigation'
-import { SITE } from '@/contracts'
+import { SITE, mediaSrc } from '@/contracts'
 import { getForm, getSettings, quiet } from '@/lib/api'
 import { buildMetadata } from '@/lib/seo'
 import { Mark } from '@/components/ui'
@@ -33,13 +33,22 @@ export default async function BareFormPage({ params }: { params: Promise<{ slug:
   const [form, settings] = await Promise.all([getForm(slug), quiet(getSettings())])
   if (!form) notFound()
   const site = ((settings ?? {}).site ?? {}) as Record<string, string>
-  const name = site.name || SITE.shortName
+  const brand = ((settings ?? {}).brand ?? {}) as { name?: string; logo?: string }
+  const name = brand.name || site.name || SITE.shortName
+  // The logo uploaded under Identitas, the same one the header carries. The
+  // drawn leaf only stands in while none has been uploaded.
+  const logo = brand.logo ? mediaSrc(brand.logo) : ''
 
   return (
     <div className="min-h-screen bg-paper ground-texture px-[var(--gutter)] py-6 sm:py-10">
       <div className="mx-auto max-w-2xl">
         <p className="mb-4 flex items-center justify-center gap-2 text-[13px] font-semibold text-ink-600">
-          <Mark className="h-6 w-auto" />
+          {logo ? (
+            // eslint-disable-next-line @next/next/no-img-element
+            <img src={logo} alt="" className="h-6 w-auto" />
+          ) : (
+            <Mark className="h-6 w-auto" />
+          )}
           {name}
         </p>
         <PublicFormView form={form} bare />
