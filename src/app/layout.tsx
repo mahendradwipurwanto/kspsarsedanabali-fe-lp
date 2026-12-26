@@ -21,6 +21,13 @@ import { PageViewTracker } from '@/components/interactive/PageViewTracker'
 import './globals.css'
 
 /**
+ * The co-operative's own Google Tag Manager container, loaded when neither
+ * the console nor the build sets one. Clearing the field in the console still
+ * turns it off; this only keeps the site measured out of the box.
+ */
+const SITE_GTM_ID = 'GTM-PGQTFWVH'
+
+/**
  * Plus Jakarta Sans — the closest match to the geometric wordmark in the
  * cooperative's logo. One family for everything, headings included; the
  * figures are the same face with tabular numerals turned on.
@@ -128,12 +135,15 @@ export default async function RootLayout({ children }: { children: React.ReactNo
 
   const analytics: AnalyticsSettings = { ...DEFAULT_ANALYTICS, ...((settings.analytics ?? {}) as Partial<AnalyticsSettings>) }
   const seoTech: SeoTechSettings = { ...DEFAULT_SEO_TECH, ...((settings.seoTech ?? {}) as Partial<SeoTechSettings>) }
-  // The container id from the console wins; the build-time variable stays as
-  // the fallback so nothing goes dark the moment this ships. GA4 only loads on
-  // its own when no container is set — inside GTM, the container owns it, and
-  // both at once double-counts every page view.
-  const gtmId = analytics.gtmId || process.env.NEXT_PUBLIC_GTM_ID || ''
-  const rawGaId = gtmId ? '' : analytics.gaId || process.env.NEXT_PUBLIC_GA4_ID || ''
+  // The container id from the console wins, then the build-time variable. GA4
+  // only loads on its own when no container is set — inside GTM, the container
+  // owns it, and both at once double-counts every page view.
+  const setGtmId = analytics.gtmId || process.env.NEXT_PUBLIC_GTM_ID || ''
+  const setGaId = setGtmId ? '' : analytics.gaId || process.env.NEXT_PUBLIC_GA4_ID || ''
+  // Our own container, only when nothing at all is set: a site configured for
+  // GA4 alone keeps measuring the way it was configured to.
+  const gtmId = setGtmId || (setGaId ? '' : SITE_GTM_ID)
+  const rawGaId = setGaId
   // Checked before it reaches a script tag, for the same reason the container
   // id is: it comes from a text box someone else fills in.
   const gaId = GA_ID_RULE.test(rawGaId) ? rawGaId : ''
