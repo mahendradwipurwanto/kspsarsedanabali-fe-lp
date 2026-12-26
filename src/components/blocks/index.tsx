@@ -2,7 +2,7 @@ import { Fragment, Suspense } from 'react'
 import Link from 'next/link'
 import { getBlock, defaultPropsFor, visibleBlockProps, SAMPLE_CHART, isHtml, telLink, getOpenState, orgLevelsFrom, trackingAttrs, DEFAULT_ANALYTICS, FEEDBACK_CATEGORY_LABELS, type OrgColumn, type OrgLevel, type AnalyticsSettings } from '@/contracts'
 import type { PublicDataSource, PublicFormResult } from '@/contracts'
-import { targetProgress } from '@/contracts'
+import { targetProgress, mediaSrc } from '@/contracts'
 import type { Block, Branch, Product, Simulation, Post, Stat, Testimonial, DocumentItem, DocumentCategory, Job, Faq, PublishedFeedback } from '@/lib/api'
 import { Shell, Band, Heading, Label, Action, Card, Tile, Pill, Icon, Blank, More, Mark, Rule, iconByName, RichText } from '../ui'
 import { Media } from '../ui/Media'
@@ -201,15 +201,22 @@ function BlockSwitch({ block, ctx, tone }: { block: Block; ctx: BlockContext; to
       const items = arr<{ label: string; value: string }>(p.items)
       const logos = arr<{ image: string; alt: string }>(p.partnerLogos)
       if (!items.length && !logos.length) return null
+      const legalityBrand = (ctx.settings.brand ?? {}) as { name?: string; tagline?: string; logo?: string }
       return (
         <div className="border-b border-line bg-paper">
           <Shell>
             <div className="flex flex-col items-center gap-5 py-5 text-center md:flex-row md:gap-8 md:text-left lg:gap-10">
+              {/* The koperasi's own name, tagline and logo, not the ones this site shipped with. */}
               <div className="flex shrink-0 items-center gap-3">
-                <Mark className="h-10 w-auto" />
+                {legalityBrand.logo ? (
+                  // eslint-disable-next-line @next/next/no-img-element
+                  <img src={mediaSrc(legalityBrand.logo)} alt="" className="h-10 w-auto" />
+                ) : (
+                  <Mark className="h-10 w-auto" />
+                )}
                 <span className="leading-tight">
-                  <span className="block text-[16px] font-extrabold tracking-[-0.02em] text-ink-900">KSP Sari Sedana Bali</span>
-                  <span className="block text-[11.5px] font-medium text-ink-400">Untuk kita</span>
+                  <span className="block text-[16px] font-extrabold tracking-[-0.02em] text-ink-900">{legalityBrand.name || 'KSP Sari Sedana Bali'}</span>
+                  <span className="block text-[11.5px] font-medium text-ink-400">{legalityBrand.tagline || 'Untuk kita'}</span>
                 </span>
               </div>
               <div aria-hidden="true" className="hidden h-10 w-px bg-line md:block" />
