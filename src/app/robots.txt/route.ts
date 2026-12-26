@@ -33,15 +33,17 @@ export async function GET() {
         .filter((p) => p.startsWith('/') || p.startsWith('*'))
 
     lines.push('User-agent: *')
-    // The two Allow rules below have to outlive the Disallow rules under them:
-    // a crawler follows the longest matching rule, so `/_next/static/` wins
-    // over `/_next/`. Without them Googlebot fetches the page and nothing else
-    // — no stylesheet, no script, no image — and renders it as raw HTML, which
-    // is what the URL inspection screenshot showed. `/api/` stays closed, but
-    // every picture on the site is served through `/api/media/`.
-    const allow = ['/', '/_next/static/', '/api/media/', ...clean(seo.robotsAllow)]
+    // `/api/` stays closed, but every picture on the site is served through
+    // `/api/media/`, and a crawler follows the longest matching rule, so this
+    // Allow outlives the Disallow below it. Without it Googlebot renders the
+    // page with no images at all.
+    const allow = ['/', '/api/media/', ...clean(seo.robotsAllow)]
     for (const path of [...new Set(allow)]) lines.push(`Allow: ${path}`)
-    for (const path of ['/profiling/hasil', '/pratinjau/', '/api/', '/_next/', '/*?utm_*', ...clean(seo.robotsDisallow)]) {
+    // `/_next/` is deliberately NOT closed. It holds every stylesheet, script
+    // and font of the build, and closing it left Googlebot rendering the site
+    // as raw unstyled HTML. Nothing under it is a page anyone could land on,
+    // so there is nothing to keep out of the index either.
+    for (const path of ['/profiling/hasil', '/pratinjau/', '/api/', '/*?utm_*', ...clean(seo.robotsDisallow)]) {
       lines.push(`Disallow: ${path}`)
     }
     if (seo.crawlDelay > 0) lines.push(`Crawl-delay: ${Math.round(seo.crawlDelay)}`)
@@ -67,7 +69,10 @@ export async function GET() {
   return new Response(`${lines.join('\n')}\n`, {
     headers: {
       'content-type': 'text/plain; charset=utf-8',
-      'cache-control': 'public, s-maxage=600, stale-while-revalidate=86400',
+      // Short: a day of stale-while-revalidate meant an edited robots.txt went
+      // on being served from the old copy long after it changed, which is how
+      // a fix here looked like it had not deployed at all.
+      'cache-control': 'public, s-maxage=600, stale-while-revalidate=600',
     },
   })
 }
