@@ -327,6 +327,43 @@ export function memberFillValue(f: FormField, m: Pick<MemberHint, 'name' | 'memb
   return raw.slice(0, FORM_TEXT_MAX)
 }
 
+/**
+ * Attributes read straight off the member's record rather than from what was
+ * typed. The group code carries the targets behind the recap, so an answer of
+ * "F" where the record says "FFF" would land in "Kode lain" and skew a group's
+ * progress; the member number is checked against the name before this runs, so
+ * writing it back only settles its spelling. The address is left alone: a
+ * member correcting it is answering the question, not mistyping a code.
+ */
+export const MEMBER_SNAP_ATTRS: readonly MemberAttr[] = ['groupCode', 'memberNo']
+
+/**
+ * Reference answers taken from the member's record instead of from the payload.
+ *
+ * "Wajib pilih dari Data Nasabah" only decides the name and the member number;
+ * a name typed by hand that happens to match a member leaves every other linked
+ * box as the respondent filled it. Mutates `answers` and returns the ids it
+ * rewrote. Questions carrying an error of their own are left for the respondent
+ * to fix, and a group code fitting none of a dropdown's options is left as
+ * answered.
+ */
+export function snapMemberAnswers(
+  asked: FormField[],
+  answers: FormAnswers,
+  member: Pick<MemberHint, 'name' | 'memberNo' | 'address' | 'groupCode'>,
+  errors: Record<string, string> = {},
+): string[] {
+  const rewrote: string[] = []
+  for (const f of asked) {
+    if (!f.member || !MEMBER_SNAP_ATTRS.includes(f.member) || errors[f.id]) continue
+    const v = memberFillValue(f, member)
+    if (v === null || answers[f.id] === v) continue
+    answers[f.id] = v
+    rewrote.push(f.id)
+  }
+  return rewrote
+}
+
 /** How many answers an option is after, by its position; null when none is set. */
 export const optionTarget = (f: Pick<FormField, 'optionTargets'>, i: number): number | null => f.optionTargets?.[i] ?? null
 
