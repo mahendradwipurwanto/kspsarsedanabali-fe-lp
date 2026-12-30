@@ -1,10 +1,26 @@
 import type { Metadata } from 'next'
-import { SITE } from '@/contracts'
+import { SITE, mediaSrc } from '@/contracts'
 import { getSettings } from './api'
 
 export const SITE_URL = (process.env.NEXT_PUBLIC_SITE_URL ?? 'http://localhost:3000').replace(/\/$/, '')
 
 export const absoluteUrl = (path = '/') => `${SITE_URL}${path.startsWith('/') ? path : `/${path}`}`
+
+/** A stored image as a full address, which structured data and link cards need. */
+export const absoluteMedia = (value?: string | null): string | undefined => {
+  const src = mediaSrc(value, { publicBase: process.env.NEXT_PUBLIC_STORAGE_PUBLIC_URL })
+  return src ? (src.startsWith('/') ? absoluteUrl(src) : src) : undefined
+}
+
+/**
+ * The same image for a link card. WhatsApp skips a picture of more than a few
+ * hundred kilobytes, so the site's own files go through the image resizer.
+ */
+export const shareImage = (value?: string | null): string | undefined => {
+  const src = mediaSrc(value, { publicBase: process.env.NEXT_PUBLIC_STORAGE_PUBLIC_URL })
+  if (!src || /\.svg$/i.test(src)) return undefined
+  return src.startsWith('/') ? absoluteUrl(`/_next/image?url=${encodeURIComponent(src)}&w=1200&q=75`) : src
+}
 
 /**
  * Single place where every page's metadata is assembled.
@@ -100,7 +116,8 @@ export async function buildMetadata(input: {
       title,
       description,
       locale: 'id_ID',
-      images: [{ url: image, width: 1200, height: 630, alt: input.title }],
+      // Only the generated card has a known size; a cover photo keeps its own.
+      images: [{ url: image, ...(input.image ? {} : { width: 1200, height: 630 }), alt: input.title }],
       ...(input.publishedTime ? { publishedTime: input.publishedTime } : {}),
       ...(input.modifiedTime ? { modifiedTime: input.modifiedTime } : {}),
     },

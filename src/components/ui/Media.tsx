@@ -4,10 +4,9 @@ import { mediaSrc } from '@/contracts'
 /**
  * Image wrapper with a deterministic placeholder.
  *
- * The bucket has no public-read policy yet (PROJECT-PLAN.md Blocker 4), so the
- * API hands back `/api/media/...` proxy paths. Once the policy lands and
- * STORAGE_PUBLIC_URL is set, the same call starts returning CDN URLs and
- * `next/image` optimises them directly — no change needed here.
+ * Always through `next/image`, the `/api/media/...` proxy paths included, so a
+ * phone gets a file of the width it draws rather than the original upload: the
+ * product posters are up to 1 MB each and there are a dozen on the homepage.
  *
  * Every image sits in a ratio-locked box, so the layout never shifts. CLS was
  * one of the speed findings in the audit.
@@ -54,17 +53,9 @@ export function Media({
     )
   }
 
-  const isProxied = resolved.startsWith('/api/media/')
   return (
     <div className={box} style={{ aspectRatio: ratio }}>
-      {isProxied ? (
-        // Proxy route streams from a signed URL; Next cannot optimise it, so it
-        // is served as-is with lazy loading.
-        // eslint-disable-next-line @next/next/no-img-element
-        <img src={resolved} alt={alt} className="absolute inset-0 size-full object-cover" loading={priority ? 'eager' : 'lazy'} decoding="async" />
-      ) : (
-        <Image src={resolved} alt={alt} fill sizes={sizes} priority={priority} className="object-cover" />
-      )}
+      <Image src={resolved} alt={alt} fill sizes={sizes} priority={priority} className="object-cover" />
     </div>
   )
 }

@@ -1,5 +1,5 @@
 import { SITE, DEFAULT_SEO_TECH, productTerm, type SeoTechSettings, type TermUnit } from '@/contracts'
-import { absoluteUrl, SITE_URL } from './seo'
+import { absoluteMedia, absoluteUrl, SITE_URL } from './seo'
 import type { Branch, Product, Post, Job } from './api'
 
 /**
@@ -18,6 +18,7 @@ export const seoTechOf = (settings: Record<string, unknown> = {}): SeoTechSettin
 
 export function organizationLd(settings: Record<string, unknown> = {}) {
   const site = (settings.site ?? {}) as Record<string, string>
+  const brand = (settings.brand ?? {}) as { logo?: string }
   const seo = seoTechOf(settings)
   // Organization always, plus whatever the koperasi declares itself to be.
   // FinancialService is the default and the one that earns the richer card;
@@ -30,7 +31,8 @@ export function organizationLd(settings: Record<string, unknown> = {}) {
     name: SITE.shortName,
     legalName: SITE.legalName,
     url: SITE_URL,
-    logo: { '@type': 'ImageObject', url: absoluteUrl('/logo.png'), width: 512, height: 512 },
+    // The logo from Pengaturan → Identitas; the site's own mark until one is uploaded.
+    logo: { '@type': 'ImageObject', url: absoluteMedia(brand.logo) ?? absoluteUrl('/favicon.svg') },
     description: site.description ?? SITE.description,
     foundingDate: SITE.foundedAt,
     email: site.email || undefined,
@@ -163,16 +165,21 @@ export function productLd(product: Product) {
   }
 }
 
+/** When an article last changed: never earlier than the day it was published. */
+export const postModified = (post: Post): string | undefined =>
+  post.updatedAt && (!post.publishedAt || new Date(post.updatedAt) > new Date(post.publishedAt)) ? post.updatedAt : post.publishedAt ?? undefined
+
 export function articleLd(post: Post) {
+  const image = absoluteMedia(post.coverImage)
   return {
     '@context': 'https://schema.org',
     '@type': 'NewsArticle',
     '@id': absoluteUrl(`/berita/${post.slug}#article`),
     headline: post.title,
     description: post.excerpt ?? undefined,
-    image: post.coverImage ? [post.coverImage] : undefined,
+    image: image ? [image] : undefined,
     datePublished: post.publishedAt ?? undefined,
-    dateModified: post.publishedAt ?? undefined,
+    dateModified: postModified(post),
     inLanguage: 'id-ID',
     author: { '@id': `${SITE_URL}/#organization` },
     publisher: { '@id': `${SITE_URL}/#organization` },
