@@ -3,11 +3,16 @@ import { DEFAULT_SEO_TECH, type SeoTechSettings } from '@/contracts'
 import { getSettings, getSitemapData } from '@/lib/api'
 import { absoluteUrl } from '@/lib/seo'
 
-export const revalidate = 600
+/**
+ * Built on every request. Cached, it stopped following the database: on 31 Dec
+ * 2026 it still held the content of 26 Dec, missing 13 of 16 published articles,
+ * long past its ten-minute window. Only crawlers ask for it, and rarely.
+ */
+export const dynamic = 'force-dynamic'
 
 /**
  * Sitemap generated from the database, so a page published in the CMS appears
- * here within the revalidation window without anyone touching a file.
+ * here at once without anyone touching a file.
  * `lastModified` is the real row timestamp — Google ignores fabricated dates.
  */
 export default async function sitemap(): Promise<MetadataRoute.Sitemap> {
@@ -53,7 +58,8 @@ export default async function sitemap(): Promise<MetadataRoute.Sitemap> {
   }
   const covered = new Set(staticEntries.map((e) => e.url))
 
-  const data = await getSitemapData()
+  // An API fault falls back to the last cached copy rather than failing the file.
+  const data = await getSitemapData({ fresh: true }).catch(() => getSitemapData())
   if (!data) return staticEntries
 
   // Each collection is listed only if the console asks for it. A koperasi that

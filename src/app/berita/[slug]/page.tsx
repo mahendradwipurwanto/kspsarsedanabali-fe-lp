@@ -1,8 +1,8 @@
 import type { Metadata } from 'next'
 import { notFound } from 'next/navigation'
 import { getPost, getPosts, quiet } from '@/lib/api'
-import { buildMetadata, describe, titleFor } from '@/lib/seo'
-import { breadcrumbLd, articleLd } from '@/lib/jsonld'
+import { buildMetadata, describe, shareImage, titleFor } from '@/lib/seo'
+import { breadcrumbLd, articleLd, postModified } from '@/lib/jsonld'
 import { Shell, Band, Breadcrumbs, JsonLd, Pill, Icon, Heading, Action } from '@/components/ui'
 import { Media } from '@/components/ui/Media'
 import { PostCard } from '@/components/PostCard'
@@ -28,8 +28,8 @@ export async function generateMetadata({ params }: { params: Promise<{ slug: str
     path: `/berita/${p.slug}`,
     type: 'article',
     publishedTime: p.publishedAt,
-    modifiedTime: p.publishedAt,
-    image: p.coverImage?.startsWith('http') ? p.coverImage : undefined,
+    modifiedTime: postModified(p),
+    image: shareImage(p.coverImage),
   })
 }
 

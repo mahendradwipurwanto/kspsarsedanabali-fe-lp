@@ -3,7 +3,7 @@ import { notFound } from 'next/navigation'
 import Link from 'next/link'
 import { formatRate, formatRupiahShort, formatTerm, isHtml, productAmountLabel, productRatePeriod, productTerm, PRODUCT_RATE_PERIOD_LABELS, PRODUCT_SIMULATION_LEAD } from '@/contracts'
 import { getProduct, getProducts, getBranches, getSimulations, quiet } from '@/lib/api'
-import { buildMetadata, describe, titleFor } from '@/lib/seo'
+import { buildMetadata, describe, titleFor, shareImage } from '@/lib/seo'
 import { breadcrumbLd, productLd } from '@/lib/jsonld'
 import { Shell, Band, Breadcrumbs, JsonLd, Action, Card, Pill, Icon, Heading } from '@/components/ui'
 import { Media } from '@/components/ui/Media'
@@ -29,7 +29,7 @@ export async function generateMetadata({ params }: { params: Promise<{ category:
     title: p.seo?.metaTitle || titleFor(p.name, `${p.tagline ?? 'KSP Sari Sedana Bali'}`),
     description: describe(p.seo?.metaDescription, p.summary, p.tagline),
     path: `/produk/${p.category}/${p.slug}`,
-    image: p.image?.startsWith('http') ? p.image : undefined,
+    image: shareImage(p.image),
   })
 }
 

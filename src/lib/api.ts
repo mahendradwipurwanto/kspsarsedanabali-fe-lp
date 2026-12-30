@@ -49,7 +49,7 @@ const RETRY_DELAYS_MS = [600, 2500, 6000]
  */
 export async function apiGet<T>(
   path: string,
-  opts: { tags?: string[]; revalidate?: number; throwOn404?: boolean } = {},
+  opts: { tags?: string[]; revalidate?: number; throwOn404?: boolean; fresh?: boolean } = {},
 ): Promise<T | null> {
   const url = `${API}/v1/public${path}`
   let lastFault = ''
@@ -60,7 +60,7 @@ export async function apiGet<T>(
     if (attempt > 0) await wait(RETRY_DELAYS_MS[attempt - 1] ?? 6000)
     try {
       const res = await fetch(url, {
-        next: { tags: opts.tags ?? [], revalidate: opts.revalidate ?? REVALIDATE_SECONDS },
+        ...(opts.fresh ? { cache: 'no-store' as const } : { next: { tags: opts.tags ?? [], revalidate: opts.revalidate ?? REVALIDATE_SECONDS } }),
         headers: { accept: 'application/json' },
         // Without this a stalled API hangs the page render and the production
         // build indefinitely, instead of degrading to the empty state.
@@ -148,7 +148,7 @@ export interface Simulation {
 
 export interface Post {
   id: string; title: string; slug: string; excerpt?: string | null; content?: string | null
-  coverImage?: string; publishedAt: string | null; readMinutes: number
+  coverImage?: string; publishedAt: string | null; updatedAt?: string; readMinutes: number
   categoryName?: string | null; categorySlug?: string | null
   seo: Record<string, string>
 }
@@ -258,7 +258,8 @@ export const getFormResult = (ref: string) => {
 export const getSettings = () => apiGet<Wrapped<Record<string, unknown>>>('/settings', { tags: ['settings'] }).then((r) => r?.data ?? {})
 export const getMenu = (key: string) => apiGet<Wrapped<unknown[]>>(`/menus/${key}`, { tags: ['menus'] }).then((r) => r?.data ?? [])
 
-export const getSitemapData = () =>
+/** `fresh` skips the cache: sitemap.xml asks for it, the footer does not. */
+export const getSitemapData = (opts: { fresh?: boolean } = {}) =>
   apiGet<Wrapped<{
     pages: { slug: string; title: string; isSystem: boolean; showInFooter: boolean; updatedAt: string }[]
     products: { slug: string; category: string; updatedAt: string }[]
@@ -266,6 +267,7 @@ export const getSitemapData = () =>
     branches: { slug: string; updatedAt: string }[]
     jobs: { slug: string; updatedAt: string }[]
   }>>('/sitemap-data', {
+    fresh: opts.fresh,
     revalidate: 600,
     // Tagged, because the footer's page row is built from this: publishing a
     // page revalidated the pages that render it while this list stayed cached,
